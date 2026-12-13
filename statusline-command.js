@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { exec } = require('child_process');
+const { exec, execFile } = require('child_process');
 const util = require('util');
 const execP = util.promisify(exec);
 const fsp = fs.promises;
@@ -10,7 +10,7 @@ const fsp = fs.promises;
 const c = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
 const sep = c(90, '|');
 
-const VERSION = '1.12.1';
+const VERSION = '1.13.0';
 
 // Parse an auto-compact WINDOW value into a token count. Handles the forms the
 // `/autocompact` command / `autoCompactWindow` setting accept: a number, a plain
@@ -432,13 +432,29 @@ process.stdin.on('end', async () => {
     } catch { return ''; }
   })();
 
-  const [widthVal, settings, cavemanMode, forcedMode, gitCache, fivehData] = await Promise.all([
+  // spindle (https://github.com/stanlrt/spindle) prints a run-progress segment
+  // for the session's repo, or nothing when no run is active. It reads the same
+  // stdin JSON and picks its width tier from COLUMNS. A missing binary, an
+  // error or a slow run shows nothing.
+  const spindlePromise = widthPromise.then(w => new Promise(resolve => {
+    try {
+      const env = w > 0 ? { ...process.env, COLUMNS: String(w) } : process.env;
+      const child = execFile('spindle', ['statusline'], { cwd: workDir, env, timeout: 300 },
+        (err, stdout) => resolve(err ? '' : String(stdout).split('\n')[0].trim()));
+      child.on('error', () => resolve(''));
+      child.stdin.on('error', () => {});
+      child.stdin.end(raw);
+    } catch { resolve(''); }
+  }));
+
+  const [widthVal, settings, cavemanMode, forcedMode, gitCache, fivehData, spindleSeg] = await Promise.all([
     widthPromise,
     settingsPromise,
     cavemanPromise,
     forcedModePromise,
     gitPromise,
     fivehPromise,
+    spindlePromise,
   ]);
   const advisorModel = settings.advisorModel;
 
@@ -615,6 +631,8 @@ process.stdin.on('end', async () => {
     parts.push(c(32, cwd));
   }
 
-  process.stdout.write(parts.join(` ${sep} `) + '\n');
+  // The spindle segment gets its own line under the footer, so it never
+  // pushes the footer past the window edge.
+  process.stdout.write(parts.join(` ${sep} `) + '\n' + (spindleSeg ? spindleSeg + '\n' : ''));
 });
 }
