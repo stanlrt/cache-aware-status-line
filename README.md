@@ -77,7 +77,6 @@ Run `/statusline-setup` to install the Claude footer from the plugin. In an exis
 | `↓2`                | Commits behind remote (purple)                                                                                    |
 | `$0.0042`           | Estimated cumulative session cost                                                                          |
 | `5h:67%`            | Tokens used in current 5-hour billing block vs your historical max (via [ccusage](https://ccusage.com)). Green <50%, yellow <75%, red ≥75%. Hidden if no data. |
-| `⟳ spindle 98% · 1 running` | [spindle](https://github.com/stanlrt/spindle) run progress for this repo, on a second line (needs `spindle` on `PATH`). Hidden when no run is active. |
 | `~/projects/myapp`  | Current working directory                                                                                         |
 
 ### Context window bar
@@ -136,7 +135,22 @@ In native terminals (Mac/Linux CLI), the status line auto-switches to a compact 
 | `⎇ main`                            | Current git branch — no staged / modified / untracked counts                                      |
 | `$0.0`                              | Estimated cumulative session cost in USD                                                          |
 | `67%` (after `$cost`)               | 5-hour block usage % (no `5h:` prefix in compact). Hidden if no data.                             |
-| `⟳ 98% · ▶1`                        | [spindle](https://github.com/stanlrt/spindle) run progress, on a second line. Hidden when no run is active. |
+
+## Stacked status lines
+
+To show other status lines under the footer, list their commands in
+`~/.claude/.statusline-stack`, one per line. Blank lines and lines that start
+with `#` are skipped.
+
+```sh
+# ~/.claude/.statusline-stack
+spindle statusline
+```
+
+Each command gets the same stdin JSON as the footer, the session's directory
+as its working directory and the window width in `COLUMNS`. Its output prints
+under the footer, in file order. A command that fails, prints nothing or takes
+longer than 500 ms adds no line.
 
 ## Understanding cache
 

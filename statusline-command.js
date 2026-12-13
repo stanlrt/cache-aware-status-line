@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { exec, execFile } = require('child_process');
+const { exec } = require('child_process');
 const util = require('util');
 const execP = util.promisify(exec);
 const fsp = fs.promises;
@@ -10,7 +10,7 @@ const fsp = fs.promises;
 const c = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
 const sep = c(90, '|');
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 
 // Parse an auto-compact WINDOW value into a token count. Handles the forms the
 // `/autocompact` command / `autoCompactWindow` setting accept: a number, a plain
@@ -432,29 +432,36 @@ process.stdin.on('end', async () => {
     } catch { return ''; }
   })();
 
-  // spindle (https://github.com/stanlrt/spindle) prints a run-progress segment
-  // for the session's repo, or nothing when no run is active. It reads the same
-  // stdin JSON and picks its width tier from COLUMNS. A missing binary, an
-  // error or a slow run shows nothing.
-  const spindlePromise = widthPromise.then(w => new Promise(resolve => {
-    try {
-      const env = w > 0 ? { ...process.env, COLUMNS: String(w) } : process.env;
-      const child = execFile('spindle', ['statusline'], { cwd: workDir, env, timeout: 300 },
-        (err, stdout) => resolve(err ? '' : String(stdout).split('\n')[0].trim()));
-      child.on('error', () => resolve(''));
-      child.stdin.on('error', () => {});
-      child.stdin.end(raw);
-    } catch { resolve(''); }
-  }));
+  // Stacked status lines: each non-blank, non-# line of .statusline-stack is a
+  // shell command. Each one gets the same stdin JSON, the session's directory
+  // as cwd and the measured width as COLUMNS, and its output prints under the
+  // footer in file order. A failing, silent or slow (over 500 ms) command adds
+  // nothing.
+  const STACK_TIMEOUT = 500;
+  const stackPromise = Promise.all([
+    widthPromise,
+    fsp.readFile(path.join(claudeDir, '.statusline-stack'), 'utf8').catch(() => ''),
+  ]).then(([w, text]) => {
+    const cmds = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    const env = w > 0 ? { ...process.env, COLUMNS: String(w) } : process.env;
+    return Promise.all(cmds.map(cmd => new Promise(resolve => {
+      try {
+        const child = exec(cmd, { cwd: workDir, env, timeout: STACK_TIMEOUT },
+          (err, stdout) => resolve(err ? '' : String(stdout).replace(/\s+$/, '')));
+        child.stdin.on('error', () => {});
+        child.stdin.end(raw);
+      } catch { resolve(''); }
+    })));
+  }).then(outs => outs.filter(Boolean)).catch(() => []);
 
-  const [widthVal, settings, cavemanMode, forcedMode, gitCache, fivehData, spindleSeg] = await Promise.all([
+  const [widthVal, settings, cavemanMode, forcedMode, gitCache, fivehData, stacked] = await Promise.all([
     widthPromise,
     settingsPromise,
     cavemanPromise,
     forcedModePromise,
     gitPromise,
     fivehPromise,
-    spindlePromise,
+    stackPromise,
   ]);
   const advisorModel = settings.advisorModel;
 
@@ -631,8 +638,7 @@ process.stdin.on('end', async () => {
     parts.push(c(32, cwd));
   }
 
-  // The spindle segment gets its own line under the footer, so it never
-  // pushes the footer past the window edge.
-  process.stdout.write(parts.join(` ${sep} `) + '\n' + (spindleSeg ? spindleSeg + '\n' : ''));
+  // Stacked lines go under the footer, so they never push it past the window edge.
+  process.stdout.write([parts.join(` ${sep} `), ...stacked].join('\n') + '\n');
 });
 }
