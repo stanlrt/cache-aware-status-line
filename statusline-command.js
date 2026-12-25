@@ -243,15 +243,13 @@ function runRefresh5h() {
       const remainingMin = active.projection?.remainingMinutes ?? null;
       if (limit <= 0) {
         // ccusage hasn't resolved a token limit yet (early in 5h block).
-        // Don't cache the null — clear the lock so the next render retries instead of waiting out the TTL.
-        try { fs.unlinkSync(fivehCachePath() + '.lock'); } catch {}
+        // Don't cache the null — keep the lock, so the next try waits until it expires.
         process.exit(0);
       }
       const pct = Math.round(tokens / limit * 100);
       const data = { updatedAt: Date.now(), pct, tokens, limit, cost, remainingMin };
       fs.writeFileSync(fivehCachePath(), JSON.stringify(data));
     } catch {
-      try { fs.unlinkSync(fivehCachePath() + '.lock'); } catch {}
     }
     process.exit(0);
   });
@@ -263,7 +261,7 @@ function maybeSpawn5hRefresh(cacheAge) {
   const lock = fivehCachePath() + '.lock';
   try {
     const st = fs.statSync(lock);
-    if (Date.now() - st.mtimeMs < 30000) return; // refresh in flight
+    if (Date.now() - st.mtimeMs < 600000) return; // in flight, or backing off
   } catch {}
   try { fs.writeFileSync(lock, String(Date.now())); } catch {}
   const { spawn } = require('child_process');
